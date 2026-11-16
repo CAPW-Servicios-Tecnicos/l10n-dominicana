@@ -51,7 +51,9 @@ class AccountMove(models.Model):
                 and x.l10n_latam_use_documents
                 and x.l10n_latam_document_type_id
                 and not x.l10n_latam_manual_document_number
-                and not x.l10n_do_enable_first_sequence
+                # e-CF numbered by the company: an empty first number is
+                # assigned too (the sequence starts at 1).
+                and (not x.l10n_do_enable_first_sequence or x.l10n_do_ecf_auto_number)
                 and x.state == "posted"
                 and not x.l10n_do_fiscal_number
         ):

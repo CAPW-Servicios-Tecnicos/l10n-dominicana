@@ -114,6 +114,14 @@ class AccountMove(models.Model):
         help="Technical field that compute if internal generated fiscal sequence "
         "is enabled to be set manually.",
     )
+    l10n_do_ecf_auto_number = fields.Boolean(
+        string="Automatic e-NCF",
+        compute="_compute_l10n_do_ecf_auto_number",
+        help="Technical field: e-CF issued by the company. Its e-NCF is never "
+        "required: it is assigned from the fiscal sequence when posting (the "
+        "first one of a type starts at 1). Only the first document of a type "
+        "(or of a new expiration date) may have it typed in.",
+    )
     l10n_do_fiscal_number = fields.Char(
         "Fiscal Number",
         index="trigram",
@@ -287,6 +295,87 @@ class AccountMove(models.Model):
             )
 
         (self - l10n_do_internal_invoices).l10n_do_enable_first_sequence = False
+
+    @api.depends(
+        "country_code",
+        "l10n_latam_use_documents",
+        "is_ecf_invoice",
+        "l10n_latam_manual_document_number",
+    )
+    def _compute_l10n_do_ecf_auto_number(self):
+        """e-CF numbered by the company (sales, notes, E41/E43/E47).
+
+        The first document of a type used to require its number in
+        ``l10n_do_fiscal_number``, which is hidden on sales drafts: the first
+        E31/E32 could not be saved. Its e-NCF is now optional and comes from
+        the sequence, starting at 1, like the 19.0 e-CF module.
+        """
+        for move in self:
+            move.l10n_do_ecf_auto_number = bool(
+                move.country_code == "DO"
+                and move.l10n_latam_use_documents
+                and move.is_ecf_invoice
+                and not move.l10n_latam_manual_document_number
+            )
+
+    def _l10n_do_check_ecf_typed_number(self):
+        """Checks the e-NCF typed in on an e-CF numbered by the company.
+
+        Only the first document of a type (or of a new expiration date) may
+        carry a typed number, which starts the sequence: it must belong to
+        the document type and must not be used by another document. Once the
+        type has posted documents the e-NCF always comes from the sequence.
+        Context ``l10n_do_allow_manual_ecf_number`` bypasses the check (data
+        migrations).
+        """
+        if self.env.context.get("l10n_do_allow_manual_ecf_number"):
+            return
+        for move in self:
+            number = (move.l10n_latam_document_number or "").strip().upper()
+            if not (
+                number
+                and move.state == "draft"
+                and not move.posted_before
+                and move.l10n_do_ecf_auto_number
+            ):
+                continue
+            doc_type = move.l10n_latam_document_type_id
+            if not move.l10n_do_enable_first_sequence:
+                raise UserError(_(
+                    "The e-NCF «%(number)s» was typed in, but %(type)s already "
+                    "has posted documents: from now on the e-NCF is assigned "
+                    "automatically from the fiscal sequence. Clear the document "
+                    "number (and the Reference, if it carries an e-NCF) and "
+                    "post again.",
+                    number=number,
+                    type=doc_type.display_name,
+                ))
+            prefix = (doc_type.doc_code_prefix or "").upper()
+            if not re.fullmatch(r"E\d{12}", number) or not number.startswith(prefix):
+                raise UserError(_(
+                    "The e-NCF «%(number)s» is not valid for the document type "
+                    "%(type)s: it must be %(prefix)s followed by 10 digits (for "
+                    "example %(prefix)s0000000001). Leave it empty to assign the "
+                    "next number of the sequence.",
+                    number=number,
+                    type=doc_type.display_name,
+                    prefix=prefix or "E31",
+                ))
+            used = self.search([
+                ("id", "!=", move.id),
+                ("company_id", "=", move.company_id.id),
+                ("move_type", "=", move.move_type),
+                ("l10n_latam_document_type_id", "=", doc_type.id),
+                ("l10n_do_fiscal_number", "=", number),
+            ], limit=1)
+            if used:
+                raise UserError(_(
+                    "The e-NCF «%(number)s» is already used by %(move)s. Type "
+                    "another number or leave it empty to assign the next one of "
+                    "the sequence.",
+                    number=number,
+                    move=used.display_name,
+                ))
 
     def _get_l10n_do_amounts(self):
         """
@@ -1004,6 +1093,7 @@ class AccountMove(models.Model):
             )
 
     def _post(self, soft=True):
+        self._l10n_do_check_ecf_typed_number()
         res = super()._post(soft)
 
         l10n_do_invoices = self.filtered(

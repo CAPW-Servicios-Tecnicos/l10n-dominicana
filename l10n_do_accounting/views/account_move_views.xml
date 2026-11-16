@@ -9,6 +9,7 @@
                 <field name="is_ecf_invoice" invisible="1"/>
                 <field name="l10n_do_company_in_contingency" invisible="1"/>
                 <field name="l10n_do_enable_first_sequence" invisible="1" force_save="1"/>
+                <field name="l10n_do_ecf_auto_number" invisible="1"/>
                 <field name="l10n_do_show_expiration_date_msg" invisible="1"/>
                 <field name="l10n_latam_country_code" invisible="1"/>
             </field>
@@ -58,9 +59,14 @@
                 <!--                    (not l10n_do_enable_first_sequence and l10n_latam_manual_document_number and state == 'draft') and-->
                 <!--                    (move_type in ('out_invoice', 'out_refund', 'in_refund') and country_code == 'DO')-->
                 <!--                </attribute>-->
-                <attribute name="readonly">(state != 'draft' and country_code == 'DO') or (posted_before and
-                    country_code == 'DO')
-                </attribute>
+                <!-- e-CF numbered by the company: the e-NCF is never required
+                     (it is assigned from the sequence when posting) and it is
+                     shown on drafts; only the first one of a type is editable
+                     (a number already there stays editable to clear it). -->
+                <attribute name="readonly">(state != 'draft' and country_code == 'DO') or (posted_before and country_code == 'DO') or (l10n_do_ecf_auto_number and not l10n_do_enable_first_sequence and not l10n_latam_document_number)</attribute>
+                <attribute name="required">partner_id and l10n_latam_use_documents and (l10n_latam_manual_document_number or not highest_name) and not l10n_do_ecf_auto_number</attribute>
+                <attribute name="invisible">((not l10n_latam_use_documents or not l10n_latam_manual_document_number) and (not l10n_latam_use_documents or highest_name or state != 'draft')) and not (l10n_do_ecf_auto_number and state == 'draft')</attribute>
+                <attribute name="placeholder">Automatic on posting</attribute>
             </xpath>
             <xpath expr="//form[1]/sheet[1]/group[1]/group[1]/div" position="after">
                 <xpath expr="//field[@name='l10n_latam_document_type_id']" position="move"/>
@@ -75,7 +81,7 @@
                        readonly="state != 'draft'"
                 />
                 <field name="l10n_do_fiscal_number"
-                       required="l10n_do_enable_first_sequence or l10n_latam_manual_document_number and (l10n_latam_use_documents and country_code == 'DO')"
+                       required="(l10n_do_enable_first_sequence and not l10n_do_ecf_auto_number) or l10n_latam_manual_document_number and (l10n_latam_use_documents and country_code == 'DO')"
                        invisible="not l10n_latam_use_documents and not l10n_latam_manual_document_number or (state == 'draft' and move_type in ('out_invoice', 'out_refund')) or l10n_latam_country_code != 'DO'"
                        readonly="state != 'draft'"/>
             </xpath>

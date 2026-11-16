@@ -1639,3 +1639,51 @@ msgstr "Exento"
 #: model:l10n_latam.document.type,name:l10n_do_accounting.ncf_unique_client
 msgid "Único Ingreso"
 msgstr ""
+
+#. module: l10n_do_accounting
+#: model:ir.model.fields,field_description:l10n_do_accounting.field_account_bank_statement_line__l10n_do_ecf_auto_number
+#: model:ir.model.fields,field_description:l10n_do_accounting.field_account_move__l10n_do_ecf_auto_number
+#: model:ir.model.fields,field_description:l10n_do_accounting.field_account_payment__l10n_do_ecf_auto_number
+msgid "Automatic e-NCF"
+msgstr "e-NCF automático"
+
+#. module: l10n_do_accounting
+#: model_terms:ir.ui.view,arch_db:l10n_do_accounting.view_move_form
+msgid "Automatic on posting"
+msgstr "Automático al confirmar"
+
+#. module: l10n_do_accounting
+#: code:addons/l10n_do_accounting/models/account_move.py:0
+#, python-format
+msgid ""
+"The e-NCF «%(number)s» was typed in, but %(type)s already has posted "
+"documents: from now on the e-NCF is assigned automatically from the fiscal "
+"sequence. Clear the document number (and the Reference, if it carries an "
+"e-NCF) and post again."
+msgstr ""
+"Se escribió el e-NCF «%(number)s», pero %(type)s ya tiene comprobantes "
+"publicados: a partir de ahora el e-NCF se asigna automáticamente desde la "
+"secuencia fiscal. Borre el número del documento (y la Referencia, si trae un "
+"e-NCF) y confirme de nuevo."
+
+#. module: l10n_do_accounting
+#: code:addons/l10n_do_accounting/models/account_move.py:0
+#, python-format
+msgid ""
+"The e-NCF «%(number)s» is not valid for the document type %(type)s: it must "
+"be %(prefix)s followed by 10 digits (for example %(prefix)s0000000001). Leave "
+"it empty to assign the next number of the sequence."
+msgstr ""
+"El e-NCF «%(number)s» no es válido para el tipo de documento %(type)s: debe "
+"ser %(prefix)s seguido de 10 dígitos (por ejemplo %(prefix)s0000000001). "
+"Déjelo vacío para asignar el siguiente número de la secuencia."
+
+#. module: l10n_do_accounting
+#: code:addons/l10n_do_accounting/models/account_move.py:0
+#, python-format
+msgid ""
+"The e-NCF «%(number)s» is already used by %(move)s. Type another number or "
+"leave it empty to assign the next one of the sequence."
+msgstr ""
+"El e-NCF «%(number)s» ya está usado en %(move)s. Escriba otro número o déjelo "
+"vacío para asignar el siguiente de la secuencia."

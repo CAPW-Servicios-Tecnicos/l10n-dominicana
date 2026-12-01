@@ -16,10 +16,10 @@ class AccountMoveLine(models.Model):
     def _compute_totals(self):
         super(AccountMoveLine, self)._compute_totals()
         for line in self:
+            line.l10n_do_itbis_amount = 0.0
             if line.display_type != "product":
-                line.l10n_do_itbis_amount = False
-
-            if line.move_id.is_ecf_invoice:
+                continue
+            if line.move_id.country_code == "DO" and line.move_id.is_ecf_invoice:
                 line_itbis_taxes = line.tax_ids.filtered(
                     lambda t: t.tax_group_id
                     == self.env.ref("account.%s_tax_group_itbis" % line.company_id.id)

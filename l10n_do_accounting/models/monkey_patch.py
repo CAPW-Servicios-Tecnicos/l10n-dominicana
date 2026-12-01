@@ -8,12 +8,32 @@ class AccountMove(models.Model):
         "posted_before", "state", "journal_id", "date", "move_type", "origin_payment_id"
     )
     def _compute_name(self):
+        # Solo los asientos de compañías dominicanas usan la numeración fiscal
+        # de RD; el resto conserva la numeración nativa de Odoo 19 (que no
+        # numera definitivamente los borradores).
+        do_moves = self.filtered(lambda m: m.country_code == "DO")
+        other_moves = self - do_moves
+        # El núcleo ordena por fecha: con asientos con y sin fecha mezclados
+        # lanzaría TypeError (bool < date), por eso se delegan por separado.
+        other_dated = other_moves.filtered("date")
+        other_undated = other_moves - other_dated
+        if other_undated:
+            super(AccountMove, other_undated)._compute_name()
+        if other_dated:
+            super(AccountMove, other_dated)._compute_name()
+        if not do_moves:
+            return
+
         # Bypass para IDs temporales (NewId) - No pueden generar secuencias fiscales
         # ya que los métodos SQL posteriores requieren IDs enteros reales
-        self = self.filtered(
-            lambda m: isinstance(m.id, int)
-        ).sorted(
-            lambda m: (m.date, m.ref or "", m._origin.id))
+        do_moves = do_moves.filtered(lambda m: isinstance(m.id, int))
+        # Un asiento sin fecha no puede compararse con los que sí la tienen
+        # (TypeError bool < date): se procesan aparte, al principio.
+        dated_moves = do_moves.filtered("date")
+        undated_moves = do_moves - dated_moves
+        self = undated_moves + dated_moves.sorted(
+            lambda m: (m.date, m.ref or "", m._origin.id or 0)
+        )
 
         for move in self:
             if move.state == "cancel":

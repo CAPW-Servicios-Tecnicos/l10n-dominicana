@@ -16,11 +16,11 @@ class AccountMoveLine(models.Model):
     def _compute_totals(self):
         super(AccountMoveLine, self)._compute_totals()
         for line in self:
+            line.l10n_do_itbis_amount = 0.0
             if line.display_type != "product":
-                line.l10n_do_itbis_amount = False
                 continue
 
-            if line.move_id.is_ecf_invoice:
+            if line.move_id.country_code == "DO" and line.move_id.is_ecf_invoice:
                 # Filtrar cualquier impuesto que sea ITBIS, sin depender de company_id
                 line_itbis_taxes = line.tax_ids.filtered(
                     lambda t: 'itbis' in (t.name or '').lower()

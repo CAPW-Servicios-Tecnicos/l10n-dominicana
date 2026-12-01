@@ -10,6 +10,18 @@ class AccountMove(models.Model):
         "posted_before", "state", "journal_id", "date", "move_type", "payment_id"
     )
     def _compute_name(self):
+        dominican = self.filtered(lambda move: move.country_code == "DO")
+        other = self - dominican
+        dated = other.filtered("date")
+        undated = other - dated
+        if undated:
+            super(AccountMove, undated)._compute_name()
+        if dated:
+            super(AccountMove, dated)._compute_name()
+        if dominican:
+            dominican._l10n_do_compute_name()
+
+    def _l10n_do_compute_name(self):
         # Igual que el núcleo, pero un asiento sin fecha (p. ej. uno nuevo en un
         # formulario) no puede compararse con los que sí la tienen: lanzaba
         # TypeError. Se ordena al principio; el orden de los demás no cambia.

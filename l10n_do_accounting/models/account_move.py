@@ -1,3 +1,4 @@
+import logging
 import re
 from werkzeug import urls
 
@@ -5,6 +6,38 @@ from odoo import models, fields, api, _
 from odoo.fields import Domain
 from odoo.exceptions import ValidationError, UserError, AccessError
 from odoo.tools.sql import column_exists, create_column, drop_index, index_exists
+
+_logger = logging.getLogger(__name__)
+
+# Indices unicos parciales de NCF: (nombre, columnas, condicion WHERE)
+_L10N_DO_FISCAL_NUMBER_INDEXES = [
+    (
+        "account_move_unique_l10n_do_fiscal_number_sales",
+        ["l10n_do_fiscal_number", "company_id"],
+        """l10n_latam_document_type_id IS NOT NULL
+           AND move_type NOT IN ('in_invoice', 'in_refund')
+           AND l10n_do_fiscal_number IS NOT NULL
+           AND l10n_do_fiscal_number <> ''""",
+    ),
+    (
+        "account_move_unique_l10n_do_fiscal_number_purchase_manual",
+        ["l10n_do_fiscal_number", "commercial_partner_id", "company_id"],
+        """l10n_latam_document_type_id IS NOT NULL
+           AND move_type IN ('in_invoice', 'in_refund')
+           AND l10n_latam_manual_document_number IS TRUE
+           AND l10n_do_fiscal_number IS NOT NULL
+           AND l10n_do_fiscal_number <> ''""",
+    ),
+    (
+        "account_move_unique_l10n_do_fiscal_number_purchase_internal",
+        ["l10n_do_fiscal_number", "company_id"],
+        """l10n_latam_document_type_id IS NOT NULL
+           AND move_type IN ('in_invoice', 'in_refund', 'in_receipt')
+           AND l10n_latam_manual_document_number IS FALSE
+           AND l10n_do_fiscal_number IS NOT NULL
+           AND l10n_do_fiscal_number <> ''""",
+    ),
+]
 
 
 
@@ -163,31 +196,36 @@ class AccountMove(models.Model):
         if not column_exists(cr, "account_move", "l10n_latam_manual_document_number"):
             create_column(cr, "account_move", "l10n_latam_manual_document_number", "boolean")
 
-        # Create partial unique indexes (the real "constraints" you need)
-        cr.execute("""
-                   CREATE UNIQUE INDEX IF NOT EXISTS account_move_unique_l10n_do_fiscal_number_sales
-                       ON account_move (l10n_do_fiscal_number, company_id)
-                       WHERE (l10n_latam_document_type_id IS NOT NULL
-                       AND move_type NOT IN ('in_invoice', 'in_refund'))
-                       AND l10n_do_fiscal_number IS NOT NULL
-                       AND l10n_do_fiscal_number <> '';
-
-                   CREATE UNIQUE INDEX IF NOT EXISTS account_move_unique_l10n_do_fiscal_number_purchase_manual
-                       ON account_move (l10n_do_fiscal_number, commercial_partner_id, company_id)
-                       WHERE (l10n_latam_document_type_id IS NOT NULL
-                       AND move_type IN ('in_invoice', 'in_refund')
-                       AND l10n_latam_manual_document_number IS TRUE)
-                       AND l10n_do_fiscal_number IS NOT NULL
-                       AND l10n_do_fiscal_number <> '';
-
-                   CREATE UNIQUE INDEX IF NOT EXISTS account_move_unique_l10n_do_fiscal_number_purchase_internal
-                       ON account_move (l10n_do_fiscal_number, company_id)
-                       WHERE (l10n_latam_document_type_id IS NOT NULL
-                       AND move_type IN ('in_invoice', 'in_refund', 'in_receipt')
-                       AND l10n_latam_manual_document_number IS FALSE)
-                       AND l10n_do_fiscal_number IS NOT NULL
-                       AND l10n_do_fiscal_number <> '';
-                   """)
+        # Create partial unique indexes (the real "constraints" you need).
+        # Bases que vienen de versiones donde estos indices no existian pueden
+        # tener NCF duplicados: en ese caso no se crea el indice (no se tocan
+        # datos fiscales), se registra un WARNING con los duplicados y se
+        # reintentara en la proxima actualizacion del modulo.
+        for index_name, columns, where in _L10N_DO_FISCAL_NUMBER_INDEXES:
+            if index_exists(cr, index_name):
+                continue
+            cols = ", ".join(columns)
+            cr.execute(f"""
+                SELECT {cols}, array_agg(id ORDER BY id)
+                  FROM account_move
+                 WHERE {where}
+              GROUP BY {cols}
+                HAVING count(*) > 1
+                 LIMIT 50
+            """)
+            duplicates = cr.fetchall()
+            if duplicates:
+                _logger.warning(
+                    "No se crea el indice %s: hay NCF duplicados que deben "
+                    "corregirse manualmente (%s, account_move ids): %s",
+                    index_name, cols, duplicates,
+                )
+                continue
+            cr.execute(f"""
+                CREATE UNIQUE INDEX IF NOT EXISTS {index_name}
+                    ON account_move ({cols})
+                 WHERE {where}
+            """)
 
         return res
 

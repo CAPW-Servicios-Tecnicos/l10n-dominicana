@@ -162,10 +162,9 @@ class Partner(models.Model):
             if isinstance(record_id, dict):
                 record_id = record_id.get("id") or record_id.get("res_id")
 
-        if hasattr(record_id, "origin"):
-            origin = record_id.origin
-            record_id = origin.id if hasattr(origin, "id") else origin
-
+        # Los NewId (formulario de contacto nuevo u onchange de uno existente)
+        # se dejan tal cual: el onchange de Odoo lee esos registros en memoria y
+        # espera exactamente un resultado.
         return record_id
 
     def web_read(self, specification):
@@ -174,13 +173,17 @@ class Partner(models.Model):
         has_dirty_id = False
 
         for record_id in raw_ids:
-            normalized_id = self._l10n_do_normalize_web_read_id(record_id)
-            if normalized_id != record_id:
+            # Solo los ids en forma de dict se normalizan. Un NewId sin origen
+            # no es igual ni a sí mismo y se evalúa como falso, así que no se
+            # puede comparar ni filtrar como un id normal.
+            if isinstance(record_id, dict):
                 has_dirty_id = True
-            normalized_ids.append(normalized_id)
+                record_id = self._l10n_do_normalize_web_read_id(record_id)
+                if not record_id:
+                    continue
+            normalized_ids.append(record_id)
 
         if has_dirty_id:
-            normalized_ids = [record_id for record_id in normalized_ids if record_id]
             return super(Partner, self.browse(normalized_ids)).web_read(specification)
 
         return super().web_read(specification)

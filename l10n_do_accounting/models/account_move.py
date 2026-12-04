@@ -1,11 +1,16 @@
+import logging
 import re
+
+from psycopg2 import errors as pg_errors
 from werkzeug import urls
 
 from odoo import models, fields, api, _
 from odoo.fields import Domain
 from odoo.exceptions import ValidationError, UserError, AccessError
+from odoo.tools import mute_logger
 from odoo.tools.sql import column_exists, create_column, drop_index, index_exists
 
+_logger = logging.getLogger(__name__)
 
 
 class AccountMove(models.Model):
@@ -163,31 +168,49 @@ class AccountMove(models.Model):
         if not column_exists(cr, "account_move", "l10n_latam_manual_document_number"):
             create_column(cr, "account_move", "l10n_latam_manual_document_number", "boolean")
 
-        # Create partial unique indexes (the real "constraints" you need)
-        cr.execute("""
-                   CREATE UNIQUE INDEX IF NOT EXISTS account_move_unique_l10n_do_fiscal_number_sales
-                       ON account_move (l10n_do_fiscal_number, company_id)
-                       WHERE (l10n_latam_document_type_id IS NOT NULL
-                       AND move_type NOT IN ('in_invoice', 'in_refund'))
-                       AND l10n_do_fiscal_number IS NOT NULL
-                       AND l10n_do_fiscal_number <> '';
-
-                   CREATE UNIQUE INDEX IF NOT EXISTS account_move_unique_l10n_do_fiscal_number_purchase_manual
-                       ON account_move (l10n_do_fiscal_number, commercial_partner_id, company_id)
-                       WHERE (l10n_latam_document_type_id IS NOT NULL
-                       AND move_type IN ('in_invoice', 'in_refund')
-                       AND l10n_latam_manual_document_number IS TRUE)
-                       AND l10n_do_fiscal_number IS NOT NULL
-                       AND l10n_do_fiscal_number <> '';
-
-                   CREATE UNIQUE INDEX IF NOT EXISTS account_move_unique_l10n_do_fiscal_number_purchase_internal
-                       ON account_move (l10n_do_fiscal_number, company_id)
-                       WHERE (l10n_latam_document_type_id IS NOT NULL
-                       AND move_type IN ('in_invoice', 'in_refund', 'in_receipt')
-                       AND l10n_latam_manual_document_number IS FALSE)
-                       AND l10n_do_fiscal_number IS NOT NULL
-                       AND l10n_do_fiscal_number <> '';
-                   """)
+        # Create partial unique indexes (the real "constraints" you need).
+        # Each index is created in its own savepoint: if the database already holds
+        # duplicated fiscal numbers (legacy data), that index is skipped with a
+        # warning instead of aborting the whole module upgrade.
+        indexes = {
+            "account_move_unique_l10n_do_fiscal_number_sales": (
+                "(l10n_do_fiscal_number, company_id)",
+                """(l10n_latam_document_type_id IS NOT NULL
+                   AND move_type NOT IN ('in_invoice', 'in_refund'))""",
+            ),
+            "account_move_unique_l10n_do_fiscal_number_purchase_manual": (
+                "(l10n_do_fiscal_number, commercial_partner_id, company_id)",
+                """(l10n_latam_document_type_id IS NOT NULL
+                   AND move_type IN ('in_invoice', 'in_refund')
+                   AND l10n_latam_manual_document_number IS TRUE)""",
+            ),
+            "account_move_unique_l10n_do_fiscal_number_purchase_internal": (
+                "(l10n_do_fiscal_number, company_id)",
+                """(l10n_latam_document_type_id IS NOT NULL
+                   AND move_type IN ('in_invoice', 'in_refund', 'in_receipt')
+                   AND l10n_latam_manual_document_number IS FALSE)""",
+            ),
+        }
+        for index_name, (columns, where) in indexes.items():
+            where += " AND l10n_do_fiscal_number IS NOT NULL AND l10n_do_fiscal_number <> ''"
+            try:
+                with mute_logger("odoo.sql_db"), cr.savepoint(flush=False):
+                    cr.execute(
+                        f"CREATE UNIQUE INDEX IF NOT EXISTS {index_name} "
+                        f"ON account_move {columns} WHERE {where}"
+                    )
+            except pg_errors.UniqueViolation:
+                cr.execute(
+                    f"SELECT {columns[1:-1]}, array_agg(id ORDER BY id) "
+                    f"FROM account_move WHERE {where} "
+                    f"GROUP BY {columns[1:-1]} HAVING count(*) > 1"
+                )
+                _logger.warning(
+                    "Unique index %s not created: duplicated fiscal numbers found "
+                    "(key values, account_move ids): %s. Fix the data and upgrade "
+                    "l10n_do_accounting again to create it.",
+                    index_name, cr.fetchall(),
+                )
 
         return res
 

@@ -192,14 +192,13 @@ class AccountMove(models.Model):
         return res
 
     @api.model
-    def _name_search(self, name, domain=None, operator='ilike', limit=None, order=None):
-        if name:
-            domain = Domain.AND([[
-                "|",
-                ("name", operator, name),
-                ("l10n_do_fiscal_number", operator, name),
-            ], domain or []])
-        return super()._name_search(name, domain, operator, limit, order)
+    def _search_display_name(self, operator, value):
+        # Odoo 20 eliminó _name_search: la búsqueda por nombre pasa por
+        # display_name. Se mantiene la búsqueda también por NCF.
+        domain = super()._search_display_name(operator, value)
+        if value and isinstance(value, str) and operator in ('ilike', 'like', '=', '=ilike', '=like'):
+            domain = Domain.OR([domain, [("l10n_do_fiscal_number", operator, value)]])
+        return domain
 
     def _l10n_do_is_new_expiration_date(self):
         self.ensure_one()

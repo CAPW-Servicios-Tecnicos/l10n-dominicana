@@ -528,6 +528,14 @@ class AccountMove(models.Model):
         codes = self.journal_id._get_journal_codes()
         if codes:
             domain.append(("code", "in", codes))
+        # Odoo 20: l10n_do (core) trae sus propios tipos e-CF (l10n_do.ecf_31..34) sin
+        # l10n_do_ncf_type, que duplican los de este módulo; se excluyen.
+        core_types = self.env["ir.model.data"].sudo().search([
+            ("module", "=", "l10n_do"),
+            ("model", "=", "l10n_latam.document.type"),
+        ]).mapped("res_id")
+        if core_types:
+            domain.append(("id", "not in", core_types))
         return domain
 
     # @api.constrains("move_type", "l10n_latam_document_type_id")

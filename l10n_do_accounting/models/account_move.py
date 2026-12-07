@@ -4,6 +4,7 @@ from werkzeug import urls
 from odoo import models, fields, api, _
 from odoo.fields import Domain
 from odoo.exceptions import ValidationError, UserError, AccessError
+from odoo.tools import SQL
 from odoo.tools.sql import column_exists, create_column, drop_index, index_exists
 
 
@@ -734,35 +735,44 @@ class AccountMove(models.Model):
 
 
     def _get_last_sequence_domain(self, relaxed=False):
-        where_string, param = super(AccountMove, self)._get_last_sequence_domain(
-            relaxed
+        # Odoo 20: el dominio es un objeto SQL (antes tupla where_string/params).
+        self.ensure_one()
+        if not self.env.context.get("is_l10n_do_seq", False):
+            if self.l10n_latam_use_documents and self.country_code == "DO":
+                # Equivale a quitar "sequence_prefix !~ anti_regex" del dominio base
+                return super(
+                    AccountMove, self.with_context(no_anti_regex=True)
+                )._get_last_sequence_domain(relaxed)
+            return super()._get_last_sequence_domain(relaxed)
+
+        # Secuencia fiscal (NCF): sin filtro de diario; por tipo de documento y
+        # compañía. El reinicio es "never", por lo que no aplica rango de fechas.
+        if not self.date or not self.journal_id:
+            return SQL("FALSE")
+        condition = SQL(
+            "name != '/' AND l10n_latam_document_type_id = %s AND company_id = %s"
+            " AND l10n_do_sequence_prefix != '' AND l10n_do_sequence_prefix IS NOT NULL",
+            self.l10n_latam_document_type_id.id or 0,
+            self.company_id.id or False,
         )
-
-        if self.l10n_latam_use_documents and self.country_code == "DO":
-            where_string = where_string.replace(
-                "AND sequence_prefix !~ %(anti_regex)s ", ""
-            )
-        if self.env.context.get("is_l10n_do_seq", False):
-            where_string = where_string.replace("journal_id = %(journal_id)s AND", "")
-            where_string += (
-                " AND l10n_latam_document_type_id = %(l10n_latam_document_type_id)s AND"
-                " company_id = %(company_id)s AND l10n_do_sequence_prefix != ''"
-                " AND l10n_do_sequence_prefix IS NOT NULL"
-            )
-            if (
-                    not self.l10n_latam_manual_document_number
-                    and self.move_type != "in_refund"
-            ):
-                where_string += " AND move_type = %(move_type)s"
-                param["move_type"] = self.move_type
+        if self.journal_id.refund_sequence:
+            if self.move_type in ("out_refund", "in_refund"):
+                condition = SQL("%s AND move_type IN ('out_refund', 'in_refund')", condition)
             else:
-                where_string += " AND l10n_latam_manual_document_number = 'f'"
-
-            param["company_id"] = self.company_id.id or False
-            param["l10n_latam_document_type_id"] = (
-                    self.l10n_latam_document_type_id.id or 0
-            )
-        return where_string, param
+                condition = SQL("%s AND move_type NOT IN ('out_refund', 'in_refund')", condition)
+        elif self.journal_id.payment_sequence:
+            if self.origin_payment_id or self.env.context.get("is_payment"):
+                condition = SQL("%s AND origin_payment_id IS NOT NULL", condition)
+            else:
+                condition = SQL("%s AND origin_payment_id IS NULL", condition)
+        if (
+                not self.l10n_latam_manual_document_number
+                and self.move_type != "in_refund"
+        ):
+            condition = SQL("%s AND move_type = %s", condition, self.move_type)
+        else:
+            condition = SQL("%s AND l10n_latam_manual_document_number = 'f'", condition)
+        return condition
 
 
     @api.depends(lambda self: [self._l10n_do_sequence_field])
@@ -794,27 +804,29 @@ class AccountMove(models.Model):
             raise ValidationError(
                 _("%s is not a stored field", self._l10n_do_sequence_field)
             )
-        where_string, param = self._get_last_sequence_domain(relaxed)
-        if self.id or self.id.origin:
-            where_string += " AND id != %(id)s "
-            param["id"] = self.id or self.id.origin
+        condition = self._get_last_sequence_domain(relaxed)
+        if self._origin.id:
+            condition = SQL("%s AND id != %s", condition, self._origin.id)
 
-        query = """
-                UPDATE {table} SET write_date = write_date WHERE id = (
-                    SELECT id FROM {table}
-                    {where_string}
+        # Odoo 20: consulta con SQL (antes cadena formateada + diccionario de params)
+        table = SQL.identifier(self._table)
+        query = SQL(
+            """
+                UPDATE %(table)s SET write_date = write_date WHERE id = (
+                    SELECT id FROM %(table)s
+                    WHERE %(condition)s
                     AND l10n_do_sequence_prefix = (
                     SELECT l10n_do_sequence_prefix
-                    FROM {table} {where_string}
+                    FROM %(table)s WHERE %(condition)s
                     ORDER BY id DESC LIMIT 1)
                     ORDER BY l10n_do_sequence_number DESC
                     LIMIT 1
                 )
-                RETURNING {field};
-            """.format(
-            table=self._table,
-            where_string=where_string,
-            field=self._l10n_do_sequence_field,
+                RETURNING %(field)s
+            """,
+            table=table,
+            condition=condition,
+            field=SQL.identifier(self._l10n_do_sequence_field),
         )
 
         self.flush_model(
@@ -824,7 +836,7 @@ class AccountMove(models.Model):
                 "l10n_do_sequence_prefix",
             ]
         )
-        self.env.cr.execute(query, param)
+        self.env.cr.execute(query)
         return (self.env.cr.fetchone() or [None])[0]
 
 

@@ -8,7 +8,7 @@
     "category": "Localization",
     "license": "LGPL-3",
     "website": "https://github.com/odoo-dominicana",
-    "version": "20.0.1.1",
+    "version": "20.0.1.2",
     "countries": ["do"],
     "depends": ["l10n_latam_invoice_document", "l10n_do"],
     "data": [

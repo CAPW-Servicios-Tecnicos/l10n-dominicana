@@ -2,7 +2,6 @@ import re
 from werkzeug import urls
 
 from odoo import models, fields, api, _
-from odoo.fields import Domain
 from odoo.exceptions import ValidationError, UserError, AccessError
 from odoo.tools.sql import column_exists, create_column, drop_index, index_exists
 
@@ -10,7 +9,7 @@ from odoo.tools.sql import column_exists, create_column, drop_index, index_exist
 
 class AccountMove(models.Model):
     _inherit = "account.move"
-    _rec_names_search = ["l10n_do_fiscal_number"]
+    _rec_names_search = ["name", "partner_id.name", "ref", "l10n_do_fiscal_number"]
 
     _l10n_do_sequence_field = "l10n_do_fiscal_number"
     _l10n_do_sequence_fixed_regex = r"^(?P<prefix1>.*?)(?P<seq>\d{0,8})$"
@@ -190,16 +189,6 @@ class AccountMove(models.Model):
                    """)
 
         return res
-
-    @api.model
-    def _name_search(self, name, domain=None, operator='ilike', limit=None, order=None):
-        if name:
-            domain = Domain.AND([[
-                "|",
-                ("name", operator, name),
-                ("l10n_do_fiscal_number", operator, name),
-            ], domain or []])
-        return super()._name_search(name, domain, operator, limit, order)
 
     def _l10n_do_is_new_expiration_date(self):
         self.ensure_one()
@@ -428,7 +417,7 @@ class AccountMove(models.Model):
     def button_cancel(self):
         fiscal_invoice = self.filtered(
             lambda inv: inv.country_code == "DO"
-                        and self.move_type[-6:] in ("nvoice", "refund")
+                        and inv.move_type[-6:] in ("nvoice", "refund")
                         and inv.l10n_latam_use_documents
         )
         not_ecf_fiscal_invoice = fiscal_invoice.filtered(lambda i: not i.is_ecf_invoice)
@@ -469,7 +458,7 @@ class AccountMove(models.Model):
     def action_reverse(self):
         fiscal_invoice = self.filtered(
             lambda inv: inv.country_code == "DO"
-                        and self.move_type[-6:] in ("nvoice", "refund")
+                        and inv.move_type[-6:] in ("nvoice", "refund")
         )
         if fiscal_invoice and not self.env.user.has_group(
                 "l10n_do_accounting.group_l10n_do_fiscal_credit_note"

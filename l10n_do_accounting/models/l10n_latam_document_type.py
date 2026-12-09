@@ -46,7 +46,7 @@ class L10nLatamDocumentType(models.Model):
     l10n_do_ncf_expiration_date = fields.Date(  # Deprecated. Do not forward port.
         string="NCF Expiration date",
         required=True,
-        default=fields.Date.end_of(fields.Date.today(), "year"),
+        default=lambda self: fields.Date.end_of(fields.Date.context_today(self), "year"),
     )
     internal_type = fields.Selection(
         selection_add=[

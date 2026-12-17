@@ -180,7 +180,7 @@ class TestVatAndDebitNote(TransactionCase):
             ).create_debit()
         self.assertFalse(Move.search([("debit_origin_id", "=", invoice.id)]))
 
-        number = debit_type.doc_code_prefix + "00000001"
+        number = debit_type.doc_code_prefix + "09990001"
         action = self._debit_wizard(
             invoice, debit_type,
             l10n_do_debit_action="draft_debit", l10n_latam_document_number=number,
@@ -194,7 +194,7 @@ class TestVatAndDebitNote(TransactionCase):
         ).create_debit()
         self.assertEqual(
             Move.browse(action["res_id"]).l10n_do_fiscal_number,
-            debit_type.doc_code_prefix + "00000002",
+            debit_type.doc_code_prefix + "09990002",
         )
 
     def test_modify_moves_does_not_leave_unnumbered_first_credit_note(self):
@@ -220,7 +220,7 @@ class TestVatAndDebitNote(TransactionCase):
 
         note = Move.browse(self._reversal_wizard(invoice).refund_moves()["res_id"])
         self.assertEqual(note.state, "draft")
-        number = credit_type.doc_code_prefix + "00000001"
+        number = credit_type.doc_code_prefix + "09990001"
         note.l10n_latam_document_number = number
         note.action_post()
         self.assertEqual(note.l10n_do_fiscal_number, number)
@@ -230,4 +230,4 @@ class TestVatAndDebitNote(TransactionCase):
         second = Move.search([("reversed_entry_id", "=", other.id)])
         self.assertEqual(second.state, "posted")
         self.assertEqual(
-            second.l10n_do_fiscal_number, credit_type.doc_code_prefix + "00000002")
+            second.l10n_do_fiscal_number, credit_type.doc_code_prefix + "09990002")

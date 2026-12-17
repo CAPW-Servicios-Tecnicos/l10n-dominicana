@@ -49,12 +49,13 @@ class Partner(models.Model):
     )
     country_id = fields.Many2one(
         default=lambda self: self.env.ref("base.do")
-        if self.env.user.company_id.country_id == self.env.ref("base.do")
+        if self.env.company.country_id == self.env.ref("base.do")
         else False
     )
 
     def _check_l10n_do_fiscal_fields(self, vals):
-        if not self or self.parent_id:
+        partners = self.filtered(lambda p: not p.parent_id)
+        if not partners:
             # Do not perform any check because child contacts
             # have readonly fiscal field. This also allows set
             # contacts parent, even if this changes any of its
@@ -77,7 +78,7 @@ class Partner(models.Model):
                 [
                     ("l10n_latam_use_documents", "=", True),
                     ("country_code", "=", "DO"),
-                    ("commercial_partner_id", "=", self.id),
+                    ("commercial_partner_id", "in", partners.ids),
                     ("state", "=", "posted"),
                 ],
                 limit=1,

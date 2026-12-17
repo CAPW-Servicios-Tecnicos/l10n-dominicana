@@ -61,9 +61,13 @@ class AccountMove(models.Model):
 
         for move in self.filtered(
             lambda x: x.country_code == "DO"
+            # No numerar asientos de conciliación bancaria
+            and x.move_type in ("out_invoice", "out_refund", "in_invoice", "in_refund")
+            and x.l10n_latam_use_documents
             and x.l10n_latam_document_type_id
             and not x.l10n_latam_manual_document_number
-            and not x.l10n_do_enable_first_sequence
+            # e-CF que numera la compañía: el primero vacío también se asigna
+            and (not x.l10n_do_enable_first_sequence or x.l10n_do_ecf_auto_number)
             and x.state == "posted"
             and not x.l10n_do_fiscal_number
         ):

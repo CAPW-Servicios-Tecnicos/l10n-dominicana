@@ -42,6 +42,7 @@ class AccountMoveLine(models.Model):
     def _get_l10n_do_line_amounts(self):
         # Odoo 20: ITBIS repartido en varios grupos (ver _l10n_do_get_itbis_tax_groups)
         group_itbis = self.company_id._l10n_do_get_itbis_tax_groups()
+        group_itbis_ret = self.company_id._l10n_do_get_itbis_withholding_tax_groups()
         group_isr = self.env.ref("account.%s_tax_group_isr" % self.company_id.id)
 
         tax_lines = self.filtered(
@@ -107,15 +108,18 @@ class AccountMoveLine(models.Model):
             ),
             "itbis_0_tax_amount": 0,  # not supported
             "itbis_0_base_amount": 0,  # not supported
+            # Las retenciones de ITBIS están en tax_group_ret, fuera de tax_lines
             "itbis_withholding_amount": sum(
                 self.currency_id.round(line.amount_currency)
-                for line in itbis_tax_lines.filtered(
-                    lambda tl: tl.tax_line_id.amount < 0
+                for line in self.filtered(
+                    lambda tl: tl.tax_group_id in group_itbis_ret
+                    and tl.tax_line_id.amount < 0
                 )
             ),
             "itbis_withholding_base_amount": sum(
-                itbis_taxed_lines.filtered(
-                    lambda line: any(tax for tax in line.tax_ids if tax.amount < 0)
+                taxed_lines.filtered(
+                    lambda line: bool(group_itbis_ret & line.tax_ids.mapped("tax_group_id"))
+                    and any(tax for tax in line.tax_ids if tax.amount < 0)
                 ).mapped("amount_currency")
             ),
             "isr_withholding_amount": sum(

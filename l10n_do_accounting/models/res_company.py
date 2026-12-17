@@ -40,3 +40,17 @@ class ResCompany(models.Model):
                 "account.%s_tax_group_%s" % (self.id, suffix), raise_if_not_found=False
             ) or groups.browse()
         return groups
+
+    def _l10n_do_get_itbis_withholding_tax_groups(self):
+        """Grupos ITBIS más el de retenciones.
+
+        En Odoo 20 los impuestos de retención de ITBIS están en ``tax_group_ret``.
+        Se mantiene aparte de ``_l10n_do_get_itbis_tax_groups`` para no contar doble
+        en l10n_do_accounting_plus.
+        """
+        self.ensure_one()
+        groups = self._l10n_do_get_itbis_tax_groups()
+        group_ret = self.env.ref(
+            "account.%s_tax_group_ret" % self.id, raise_if_not_found=False
+        )
+        return groups | group_ret if group_ret else groups

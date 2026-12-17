@@ -13,6 +13,11 @@
                 <field name="l10n_do_show_expiration_date_msg" invisible="1"/>
             </xpath>
 
+            <!-- l10n_do (core) agrega l10n_do_purchase_type; duplica l10n_do_expense_type -->
+            <xpath expr="//field[@name='l10n_do_purchase_type']" position="attributes">
+                <attribute name="invisible">move_type not in ('in_invoice', 'in_refund') or country_code != 'DO' or (move_type == 'in_invoice' and l10n_latam_use_documents)</attribute>
+            </xpath>
+
             <!-- Alerts: keep them near lock message if exists, else put after sheet -->
             <xpath expr="//div[@id='alerts']" position="after">
                 <div class="alert alert-warning" role="alert" style="margin-bottom:0px;"

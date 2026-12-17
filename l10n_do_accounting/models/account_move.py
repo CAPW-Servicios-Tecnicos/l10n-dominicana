@@ -781,33 +781,35 @@ class AccountMove(models.Model):
             domain.append(("id", "not in", core_types))
         return domain
 
-    # @api.constrains("move_type", "l10n_latam_document_type_id")
-    # def _check_invoice_type_document_type(self):
-    #     l10n_do_invoices = self.filtered(
-    #         lambda inv: inv.country_code == "DO"
-    #                     and inv.l10n_latam_use_documents
-    #                     and inv.l10n_latam_document_type_id
-    #                     and inv.state == "posted"
-    #     )
-    #     for rec in l10n_do_invoices:
-    #         has_vat = bool(rec.partner_id.vat and bool(rec.partner_id.vat.strip()))
-    #         l10n_latam_document_type = rec.l10n_latam_document_type_id
-    #         if not has_vat and (
-    #                 rec.amount_untaxed_signed >= 250000
-    #                 or (
-    #                         l10n_latam_document_type.is_vat_required
-    #                         and rec.commercial_partner_id.l10n_do_dgii_tax_payer_type
-    #                         != "non_payer"
-    #                 )
-    #         ):
-    #             raise ValidationError(
-    #                 _(
-    #                     "A VAT is mandatory for this type of NCF. "
-    #                     "Please set the current VAT of this client"
-    #                 )
-    #             )
-    #     super(AccountMove, self - l10n_do_invoices)._check_invoice_type_document_type()
-
+    @api.constrains("move_type", "l10n_latam_document_type_id", "state")
+    def _check_invoice_type_document_type(self):
+        # Los borradores dominicanos no se validan: la digitalización asigna el
+        # diario y el tipo en varias escrituras.
+        do_drafts = self.filtered(
+            lambda m: m.state == "draft" and m.country_code == "DO"
+        )
+        rest = self - do_drafts
+        super(AccountMove, rest)._check_invoice_type_document_type()
+        for rec in rest.filtered(
+            lambda m: m.state == "posted"
+            and m.country_code == "DO"
+            and m.l10n_latam_use_documents
+            and m.l10n_latam_document_type_id
+        ):
+            if not (rec.partner_id.vat or "").strip() and (
+                rec.amount_untaxed_signed >= 250000
+                or (
+                    rec.l10n_latam_document_type_id.is_vat_required
+                    and rec.commercial_partner_id.l10n_do_dgii_tax_payer_type
+                    != "non_payer"
+                )
+            ):
+                raise ValidationError(
+                    _(
+                        "A VAT is mandatory for this type of NCF. "
+                        "Please set the current VAT of this client"
+                    )
+                )
 
     @api.onchange("partner_id")
 

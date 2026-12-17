@@ -38,25 +38,6 @@
                 </div>
             </xpath>
 
-            <!-- If tax_lock_date_message block is not present in this build, fall back -->
-            <xpath expr="//sheet" position="inside">
-                <div class="alert alert-warning" role="alert" style="margin-bottom:0px;"
-                     invisible="move_type == 'entry'
-                                or country_code != 'DO'
-                                or not l10n_do_company_in_contingency
-                                or state != 'draft'">
-                    Notice. This company is in a transient state of contingency for Electronic Invoice issuing. NCF issuing has been enabled.
-                </div>
-
-                <div class="alert alert-warning" role="alert" style="margin-bottom:0px;"
-                     invisible="move_type == 'entry'
-                                or country_code != 'DO'
-                                or not l10n_do_show_expiration_date_msg
-                                or state != 'draft'">
-                    Notice. Document Number field enabled because a new Fiscal Number Expiration date was set on journal
-                </div>
-            </xpath>
-
             <!-- Cancel button: do NOT duplicate button_cancel name; just add your extra cancel if you need it -->
             <xpath expr="//button[@name='button_cancel']" position="after">
                 <button name="button_cancel" type="object" string="Cancel (DO)"
@@ -78,6 +59,11 @@
                 </h4>
             </xpath>
 
+            <!-- El número de documento de l10n_latam (tras el tipo) duplica el nuestro en DO -->
+            <xpath expr="//field[@name='l10n_latam_document_type_id']/following-sibling::field[@name='l10n_latam_document_number'][1]" position="attributes">
+                <attribute name="invisible">country_code == 'DO' or ((not l10n_latam_use_documents or not l10n_latam_manual_document_number) and (not l10n_latam_use_documents or highest_name or state != 'draft'))</attribute>
+            </xpath>
+
             <!-- Dominican document fields: anchor after journal_div (stable) -->
             <xpath expr="//div[@name='journal_div']" position="after">
 
@@ -94,7 +80,7 @@
                                   or not l10n_latam_use_documents
                                   or (not l10n_do_enable_first_sequence and not l10n_latam_manual_document_number and state == 'draft'
                                       and not (l10n_do_ecf_auto_number and l10n_latam_document_number))"
-                       readonly="(state != 'draft' and country_code == 'DO') or (posted_before and country_code == 'DO')"/>
+                       readonly="country_code == 'DO' and (state != 'draft' or (posted_before and not l10n_latam_manual_document_number))"/>
 
                 <!-- Origin NCF for credit notes / debit origin -->
                 <field name="l10n_do_origin_ncf"
@@ -225,6 +211,23 @@
             <field name="ref" position="after">
                 <field name="l10n_do_fiscal_number"/>
             </field>
+        </field>
+    </record>
+
+    <record id="view_account_invoice_filter" model="ir.ui.view">
+        <field name="name">view.account.invoice.filter</field>
+        <field name="model">account.move</field>
+        <field name="inherit_id" ref="account.view_account_invoice_filter"/>
+        <field name="arch" type="xml">
+            <xpath expr="(//field[@name='name'])[1]" position="attributes">
+                <attribute name="filter_domain">[
+                    '|', '|', '|', '|', '|',
+                    ('name', 'ilike', self), ('invoice_origin', 'ilike', self),
+                    ('ref', 'ilike', self), ('payment_reference', 'ilike', self),
+                    ('partner_id', 'child_of', self),
+                    ('l10n_do_fiscal_number', 'ilike', self)]
+                </attribute>
+            </xpath>
         </field>
     </record>
 

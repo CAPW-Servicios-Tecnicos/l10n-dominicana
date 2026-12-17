@@ -138,23 +138,11 @@ class AccountDebitNote(models.TransientModel):
                     }
                 )
             )
-            domain_ids = (
-                self.env["l10n_latam.document.type"]
-                .search(move._get_l10n_latam_documents_domain())
-                .ids
-            )
-            self.l10n_latam_document_type_id = domain_ids[0]
-            return {
-                "domain": {
-                    "l10n_latam_document_type_id": [
-                        (
-                            "id",
-                            "in",
-                            domain_ids,
-                        )
-                    ]
-                }
-            }
+            # El filtro del campo está en la vista (Odoo 20 ignora el "domain"
+            # devuelto por un onchange).
+            self.l10n_latam_document_type_id = self.env[
+                "l10n_latam.document.type"
+            ].search(move._get_l10n_latam_documents_domain(), limit=1)
 
     def _prepare_default_values(self, move):
         res = super(AccountDebitNote, self)._prepare_default_values(move)
@@ -171,7 +159,6 @@ class AccountDebitNote(models.TransientModel):
                     l10n_do_income_type=move.l10n_do_income_type,
                     invoice_origin=move.name,
                     line_ids=[(5, 0, 0)],
-                    l10n_do_fiscal_number=move.name,
                 )
             )
 

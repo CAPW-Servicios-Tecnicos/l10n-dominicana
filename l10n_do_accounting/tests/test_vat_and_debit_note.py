@@ -32,10 +32,11 @@ class TestVatAndDebitNote(TransactionCase):
         if not (cls.b01 and cls.journal and cls.partner):
             cls.skipTest(cls, "Missing B01 type, sales journal or taxpayer.")
         Move = env["account.move"]
-        if hasattr(Move, "_vmax_effective_autosend"):
-            # Nunca enviar a un proveedor e-CF desde estas pruebas.
-            cls.startClassPatcher(patch.object(
-                type(Move), "_vmax_effective_autosend", lambda self: False))
+        for method in ("_vmax_effective_autosend", "_enqueue_ecf_send"):
+            if hasattr(Move, method):
+                # Nunca enviar a un proveedor e-CF desde estas pruebas.
+                cls.startClassPatcher(
+                    patch.object(type(Move), method, lambda self, *a, **k: False))
 
     def _invoice(self, partner):
         return self.env["account.move"].create({

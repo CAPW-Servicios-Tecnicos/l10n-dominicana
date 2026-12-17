@@ -1,5 +1,10 @@
+from unittest.mock import patch
+
+from psycopg2 import IntegrityError
+
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
+from odoo.tools import mute_logger
 
 
 @tagged("post_install", "-at_install")
@@ -48,15 +53,22 @@ class TestEcfAutoNumber(TransactionCase):
             (b01.id, cls.e31.id, cls.company.id),
         )
         env.invalidate_all()
+        # Con l10n_do_ecf cada línea de un e-CF exige impuesto y producto.
+        cls.tax = env["account.tax"].search([
+            ("type_tax_use", "=", "sale"),
+            ("amount_type", "=", "percent"),
+            ("amount", "=", 18),
+            ("company_id", "=", cls.company.id),
+        ], limit=1)
+        if not cls.tax:
+            cls.skipTest(cls, "Missing 18% sales tax.")
+        cls.product = env["product.product"].create({"name": "Test", "type": "consu"})
         Move = env["account.move"]
-        if hasattr(Move, "_vmax_effective_autosend"):
-            # Never submit to an e-CF provider from these tests.
-            cls.startClassPatcher(cls._patch_autosend(type(Move)))
-
-    @staticmethod
-    def _patch_autosend(model_class):
-        from unittest.mock import patch
-        return patch.object(model_class, "_vmax_effective_autosend", lambda self: False)
+        for method in ("_vmax_effective_autosend", "_enqueue_ecf_send"):
+            if hasattr(Move, method):
+                # Never submit to an e-CF provider from these tests.
+                cls.startClassPatcher(
+                    patch.object(type(Move), method, lambda self, *a, **k: False))
 
     def _draft(self, number=False):
         vals = {
@@ -64,7 +76,13 @@ class TestEcfAutoNumber(TransactionCase):
             "partner_id": self.partner.id,
             "journal_id": self.journal.id,
             "l10n_latam_document_type_id": self.e31.id,
-            "invoice_line_ids": [(0, 0, {"name": "Test", "quantity": 1, "price_unit": 100})],
+            "invoice_line_ids": [(0, 0, {
+                "product_id": self.product.id,
+                "name": "Test",
+                "quantity": 1,
+                "price_unit": 100,
+                "tax_ids": [(6, 0, self.tax.ids)],
+            })],
         }
         if number:
             vals["l10n_latam_document_number"] = number
@@ -99,9 +117,11 @@ class TestEcfAutoNumber(TransactionCase):
 
     def test_typed_ecf_already_used_is_blocked(self):
         self._draft("E310000000070")
-        move = self._draft("E310000000070")
-        with self.assertRaises(UserError) as ctx:
-            move.action_post()
+        # El índice único rechaza el duplicado ya al volcar el segundo borrador
+        # (en create o en action_post), antes del chequeo del módulo.
+        with self.assertRaises((UserError, IntegrityError)) as ctx, \
+                mute_logger("odoo.sql_db"):
+            self._draft("E310000000070").action_post()
         self.assertIn("E310000000070", str(ctx.exception))
 
     def test_security_code_skips_typed_check(self):

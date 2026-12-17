@@ -75,10 +75,13 @@ class TestVatAndDebitNote(TransactionCase):
         invoice.action_post()
         return invoice
 
-    def _credit_note(self, invoice, **vals):
-        wizard = self.env["account.move.reversal"].with_context(
+    def _reversal_wizard(self, invoice, **vals):
+        return self.env["account.move.reversal"].with_context(
             active_model="account.move", active_ids=invoice.ids
         ).create(dict(vals, journal_id=invoice.journal_id.id))
+
+    def _credit_note(self, invoice, **vals):
+        wizard = self._reversal_wizard(invoice, **vals)
         return self.env["account.move"].browse(wizard.refund_moves()["res_id"])
 
     def _debit_wizard(self, invoice, debit_type, **vals):
@@ -193,3 +196,38 @@ class TestVatAndDebitNote(TransactionCase):
             Move.browse(action["res_id"]).l10n_do_fiscal_number,
             debit_type.doc_code_prefix + "00000002",
         )
+
+    def test_modify_moves_does_not_leave_unnumbered_first_credit_note(self):
+        invoice = self._posted_invoice([(1000, self.tax)])
+        credit_type = self._reversal_wizard(invoice).l10n_latam_document_type_id
+        if (
+            credit_type.l10n_do_ncf_type != "credit_note"
+            or self.company.l10n_do_ecf_issuer
+        ):
+            self.skipTest("No paper credit note type for the journal.")
+        # Como una compañía que nunca emitió ese tipo (se revierte con la prueba).
+        self.env.cr.execute(
+            "UPDATE account_move SET l10n_latam_document_type_id = %s"
+            " WHERE l10n_latam_document_type_id = %s AND company_id = %s",
+            (self.b01.id, credit_type.id, self.company.id),
+        )
+        self.env.invalidate_all()
+        Move = self.env["account.move"]
+
+        with self.assertRaises(UserError):
+            self._reversal_wizard(invoice).modify_moves()
+        self.assertFalse(Move.search([("reversed_entry_id", "=", invoice.id)]))
+
+        note = Move.browse(self._reversal_wizard(invoice).refund_moves()["res_id"])
+        self.assertEqual(note.state, "draft")
+        number = credit_type.doc_code_prefix + "00000001"
+        note.l10n_latam_document_number = number
+        note.action_post()
+        self.assertEqual(note.l10n_do_fiscal_number, number)
+
+        other = self._posted_invoice([(1000, self.tax)])
+        self._reversal_wizard(other).modify_moves()
+        second = Move.search([("reversed_entry_id", "=", other.id)])
+        self.assertEqual(second.state, "posted")
+        self.assertEqual(
+            second.l10n_do_fiscal_number, credit_type.doc_code_prefix + "00000002")

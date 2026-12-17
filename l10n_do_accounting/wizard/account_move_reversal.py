@@ -122,6 +122,37 @@ class AccountMoveReversal(models.TransientModel):
 
         return result
 
+    def reverse_moves(self, is_modify=False):
+        previous = self.move_ids.reversal_move_ids
+        action = super().reverse_moves(is_modify=is_modify)
+        if is_modify:
+            # La nota se confirma dentro de _reverse_moves: la primera de un tipo
+            # no tendría número (debe digitarse). Se excluyen los e-CF, que puede
+            # numerar el proveedor después.
+            for note in self.move_ids.reversal_move_ids - previous:
+                if (
+                    note.state == "posted"
+                    and note.country_code == "DO"
+                    and note.l10n_latam_use_documents
+                    and note.l10n_latam_document_type_id
+                    and note.move_type in ("out_refund", "in_refund")
+                    and not note.is_ecf_invoice
+                    and not note.l10n_latam_manual_document_number
+                    and not note.l10n_do_fiscal_number
+                ):
+                    raise UserError(
+                        _(
+                            "The credit note cannot be created and confirmed in "
+                            "one step: it is the first %(type)s document (or a new "
+                            "expiration date was set), so its fiscal number must "
+                            "be typed in. Use the \"Reverse\" button (it creates "
+                            "a draft), type the number, confirm it and then "
+                            "create the new invoice.",
+                            type=note.l10n_latam_document_type_id.display_name,
+                        )
+                    )
+        return action
+
     def _l10n_do_get_partial_refund_lines(self, move):
         """Líneas de la nota parcial: una por conjunto de impuestos de la factura.
 

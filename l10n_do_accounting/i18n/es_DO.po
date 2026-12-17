@@ -1642,6 +1642,21 @@ msgstr ""
 
 #. module: l10n_do_accounting
 #. odoo-python
+#: code:addons/l10n_do_accounting/wizard/account_move_reversal.py:0
+#, python-format
+msgid ""
+"The credit note cannot be created and confirmed in one step: it is the first "
+"%(type)s document (or a new expiration date was set), so its fiscal number "
+"must be typed in. Use the \"Reverse\" button (it creates a draft), type the "
+"number, confirm it and then create the new invoice."
+msgstr ""
+"No se puede crear y confirmar la nota de crédito en un solo paso: es el "
+"primer documento de tipo %(type)s (o hay una nueva fecha de vencimiento), por "
+"lo que su número fiscal debe digitarse. Use el botón \"Revertir\" (crea un "
+"borrador), escriba el número, confírmelo y luego cree la factura nueva."
+
+#. module: l10n_do_accounting
+#. odoo-python
 #: code:addons/l10n_do_accounting/wizard/account_debit_note.py:0
 #, python-format
 msgid ""

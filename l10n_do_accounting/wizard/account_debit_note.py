@@ -138,11 +138,19 @@ class AccountDebitNote(models.TransientModel):
                     }
                 )
             )
-            # El filtro del campo está en la vista (Odoo 20 ignora el "domain"
-            # devuelto por un onchange).
-            self.l10n_latam_document_type_id = self.env[
-                "l10n_latam.document.type"
-            ].search(move._get_l10n_latam_documents_domain(), limit=1)
+            domain_ids = (
+                self.env["l10n_latam.document.type"]
+                .search(move._get_l10n_latam_documents_domain())
+                .ids
+            )
+            self.l10n_latam_document_type_id = domain_ids[0] if domain_ids else False
+            # Odoo 20 ignora este domain en la vista (el filtro está en el campo),
+            # pero módulos que heredan este método lo leen.
+            return {
+                "domain": {
+                    "l10n_latam_document_type_id": [("id", "in", domain_ids)]
+                }
+            }
 
     def _prepare_default_values(self, move):
         res = super(AccountDebitNote, self)._prepare_default_values(move)
@@ -201,6 +209,20 @@ class AccountDebitNote(models.TransientModel):
         if self.l10n_do_debit_action == "apply_debit":
             # Post Debit Note
             move_id = self.env["account.move"].browse(action.get("res_id", False))
+            if (
+                move_id.l10n_do_enable_first_sequence
+                and not move_id.l10n_do_ecf_auto_number
+                and not move_id.l10n_latam_document_number
+            ):
+                raise UserError(
+                    _(
+                        "The debit note cannot be applied: it is the first "
+                        "%(type)s document (or a new expiration date was set), so "
+                        "its fiscal number must be typed in. Use the \"Draft "
+                        "debit\" action, type the number and confirm.",
+                        type=move_id.l10n_latam_document_type_id.display_name,
+                    )
+                )
             move_id._post()
 
         return action

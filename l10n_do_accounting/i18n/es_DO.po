@@ -1641,6 +1641,19 @@ msgid "Único Ingreso"
 msgstr ""
 
 #. module: l10n_do_accounting
+#. odoo-python
+#: code:addons/l10n_do_accounting/wizard/account_debit_note.py:0
+#, python-format
+msgid ""
+"The debit note cannot be applied: it is the first %(type)s document (or a new "
+"expiration date was set), so its fiscal number must be typed in. Use the "
+"\"Draft debit\" action, type the number and confirm."
+msgstr ""
+"No se puede aplicar la nota de débito: es el primer documento de tipo "
+"%(type)s (o hay una nueva fecha de vencimiento), por lo que su número fiscal "
+"debe digitarse. Use la acción \"Borrador\", escriba el número y confirme."
+
+#. module: l10n_do_accounting
 #: model:ir.model.fields,field_description:l10n_do_accounting.field_account_bank_statement_line__l10n_do_ecf_auto_number
 #: model:ir.model.fields,field_description:l10n_do_accounting.field_account_move__l10n_do_ecf_auto_number
 #: model:ir.model.fields,field_description:l10n_do_accounting.field_account_payment__l10n_do_ecf_auto_number

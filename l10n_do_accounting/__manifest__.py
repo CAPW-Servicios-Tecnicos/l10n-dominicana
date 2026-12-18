@@ -12,7 +12,7 @@
     "countries": ["do"],
     "depends": ["l10n_latam_invoice_document", "l10n_do"],
     "data": [
-        "security/ir.model.access.csv",
+        "security/ir.access.csv",
         "security/res_groups.xml",
         "data/l10n_latam.document.type.csv",
         "wizard/account_move_reversal_views.xml",

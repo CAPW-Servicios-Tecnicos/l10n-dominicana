@@ -358,11 +358,9 @@
     </template>
 
     <template id="report_invoice" inherit_id="account.report_invoice">
-        <xpath expr='//t[@t-call="account.report_invoice_document"]' position="replace">
-            <t t-if="o._get_name_invoice_report() == 'l10n_do_accounting.report_invoice_document_inherited'"
+        <xpath expr='//t[@t-call="account.report_invoice_document"]' position="after">
+            <t t-elif="o._get_name_invoice_report() == 'l10n_do_accounting.report_invoice_document_inherited'"
                t-call="l10n_do_accounting.report_invoice_document_inherited" t-lang="lang"/>
-            <t t-else=""
-               t-call="account.report_invoice_document" t-lang="lang"/>
         </xpath>
     </template>
 

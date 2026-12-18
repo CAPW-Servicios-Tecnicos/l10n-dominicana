@@ -16,11 +16,11 @@ class AccountMoveLine(models.Model):
     def _compute_totals(self):
         super(AccountMoveLine, self)._compute_totals()
         for line in self:
+            line.l10n_do_itbis_amount = 0.0
             if line.display_type != "product":
-                line.l10n_do_itbis_amount = False
                 continue
 
-            if line.move_id.is_ecf_invoice:
+            if line.move_id.country_code == "DO" and line.move_id.is_ecf_invoice:
                 # Filtrar cualquier impuesto que sea ITBIS, sin depender de company_id
                 line_itbis_taxes = line.tax_ids.filtered(
                     lambda t: 'itbis' in (t.name or '').lower()
@@ -40,18 +40,17 @@ class AccountMoveLine(models.Model):
                 line.l10n_do_itbis_amount = sum(t["amount"] for t in itbis_taxes_data["taxes"])
 
     def _get_l10n_do_line_amounts(self):
-        group_itbis = self.env.ref("account.%s_tax_group_itbis" % self.company_id.id)
+        # Odoo 20: ITBIS repartido en varios grupos (ver _l10n_do_get_itbis_tax_groups)
+        group_itbis = self.company_id._l10n_do_get_itbis_tax_groups()
+        group_itbis_ret = self.company_id._l10n_do_get_itbis_withholding_tax_groups()
         group_isr = self.env.ref("account.%s_tax_group_isr" % self.company_id.id)
 
         tax_lines = self.filtered(
             lambda x: x.tax_group_id.id
-            in [
-                group_itbis.id,
-                group_isr.id,
-            ]
+            in group_itbis.ids + [group_isr.id]
         )
         itbis_tax_lines = tax_lines.filtered(
-            lambda line: line.tax_group_id == group_itbis
+            lambda line: line.tax_group_id in group_itbis
         )
         isr_tax_lines = tax_lines.filtered(lambda line: line.tax_group_id == group_isr)
 
@@ -63,7 +62,7 @@ class AccountMoveLine(models.Model):
             lambda x: not x.tax_ids or any(tax for tax in x.tax_ids if not tax.amount)
         )
         itbis_taxed_lines = taxed_lines.filtered(
-            lambda line: group_itbis in line.tax_ids.mapped("tax_group_id")
+            lambda line: bool(group_itbis & line.tax_ids.mapped("tax_group_id"))
         )
         isr_taxed_lines = taxed_lines.filtered(
             lambda line: group_isr in line.tax_ids.mapped("tax_group_id")
@@ -109,15 +108,18 @@ class AccountMoveLine(models.Model):
             ),
             "itbis_0_tax_amount": 0,  # not supported
             "itbis_0_base_amount": 0,  # not supported
+            # Las retenciones de ITBIS están en tax_group_ret, fuera de tax_lines
             "itbis_withholding_amount": sum(
                 self.currency_id.round(line.amount_currency)
-                for line in itbis_tax_lines.filtered(
-                    lambda tl: tl.tax_line_id.amount < 0
+                for line in self.filtered(
+                    lambda tl: tl.tax_group_id in group_itbis_ret
+                    and tl.tax_line_id.amount < 0
                 )
             ),
             "itbis_withholding_base_amount": sum(
-                itbis_taxed_lines.filtered(
-                    lambda line: any(tax for tax in line.tax_ids if tax.amount < 0)
+                taxed_lines.filtered(
+                    lambda line: bool(group_itbis_ret & line.tax_ids.mapped("tax_group_id"))
+                    and any(tax for tax in line.tax_ids if tax.amount < 0)
                 ).mapped("amount_currency")
             ),
             "isr_withholding_amount": sum(

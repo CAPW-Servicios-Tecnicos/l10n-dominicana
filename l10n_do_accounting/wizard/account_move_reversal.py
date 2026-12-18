@@ -116,24 +116,92 @@ class AccountMoveReversal(models.TransientModel):
                     }
                 )
 
-                price_unit = (
-                    self.l10n_do_amount
-                    if self.l10n_do_refund_type == "fixed_amount"
-                    else move.amount_untaxed * (self.l10n_do_percentage / 100)
+                result["invoice_line_ids"] = self._l10n_do_get_partial_refund_lines(
+                    move
                 )
-                result["invoice_line_ids"] = [
-                    (
-                        0,
-                        0,
-                        {
-                            "name": self.reason or _("Credit"),
-                            "price_unit": price_unit,
-                            "quantity": 1,
-                        },
-                    )
-                ]
 
         return result
+
+    def reverse_moves(self, is_modify=False):
+        previous = self.move_ids.reversal_move_ids
+        action = super().reverse_moves(is_modify=is_modify)
+        if is_modify:
+            # La nota se confirma dentro de _reverse_moves: la primera de un tipo
+            # no tendría número (debe digitarse). Se excluyen los e-CF, que puede
+            # numerar el proveedor después.
+            for note in self.move_ids.reversal_move_ids - previous:
+                if (
+                    note.state == "posted"
+                    and note.country_code == "DO"
+                    and note.l10n_latam_use_documents
+                    and note.l10n_latam_document_type_id
+                    and note.move_type in ("out_refund", "in_refund")
+                    and not note.is_ecf_invoice
+                    and not note.l10n_latam_manual_document_number
+                    and not note.l10n_do_fiscal_number
+                ):
+                    raise UserError(
+                        _(
+                            "The credit note cannot be created and confirmed in "
+                            "one step: it is the first %(type)s document (or a new "
+                            "expiration date was set), so its fiscal number must "
+                            "be typed in. Use the \"Reverse\" button (it creates "
+                            "a draft), type the number, confirm it and then "
+                            "create the new invoice.",
+                            type=note.l10n_latam_document_type_id.display_name,
+                        )
+                    )
+        return action
+
+    def _l10n_do_get_partial_refund_lines(self, move):
+        """Líneas de la nota parcial: una por conjunto de impuestos de la factura.
+
+        La base sale de price_unit * quantity * descuento y no de price_subtotal,
+        para que valga también con impuestos incluidos en el precio.
+        """
+        bases = {}
+        for line in move.invoice_line_ids.filtered(
+            lambda l: l.display_type == "product"
+        ):
+            key = tuple(sorted(line.tax_ids.ids))
+            bases[key] = bases.get(key, 0.0) + (
+                line.price_unit * line.quantity * (1 - line.discount / 100)
+            )
+        if self.l10n_do_refund_type == "fixed_amount":
+            ratio = (
+                self.l10n_do_amount / move.amount_untaxed
+                if move.amount_untaxed
+                else 0.0
+            )
+        else:
+            ratio = self.l10n_do_percentage / 100
+        currency = move.currency_id
+        amounts = {key: currency.round(base * ratio) for key, base in bases.items()}
+        if amounts:
+            # La diferencia de redondeo va a la última línea.
+            last = list(amounts)[-1]
+            amounts[last] = currency.round(
+                amounts[last]
+                + currency.round(sum(bases.values()) * ratio)
+                - sum(amounts.values())
+            )
+        lines = {key: amount for key, amount in amounts.items() if amount}
+        if not lines:
+            key = list(amounts)[-1] if amounts else ()
+            lines = {key: amounts.get(key, 0.0)}
+        return [
+            (
+                0,
+                0,
+                {
+                    "name": self.reason or _("Credit"),
+                    "quantity": 1,
+                    "price_unit": amount,
+                    "tax_ids": [(6, 0, list(key))],
+                },
+            )
+            for key, amount in lines.items()
+        ]
 
     @api.depends("move_ids", "journal_id")
     def _compute_document_type(self):

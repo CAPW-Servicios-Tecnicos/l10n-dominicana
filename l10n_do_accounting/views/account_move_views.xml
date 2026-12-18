@@ -10,30 +10,17 @@
                 <field name="is_ecf_invoice" invisible="1"/>
                 <field name="l10n_do_company_in_contingency" invisible="1"/>
                 <field name="l10n_do_enable_first_sequence" invisible="1" force_save="1"/>
+                <field name="l10n_do_ecf_auto_number" invisible="1"/>
                 <field name="l10n_do_show_expiration_date_msg" invisible="1"/>
+            </xpath>
+
+            <!-- l10n_do (core) agrega l10n_do_purchase_type; duplica l10n_do_expense_type -->
+            <xpath expr="//field[@name='l10n_do_purchase_type']" position="attributes">
+                <attribute name="invisible">move_type not in ('in_invoice', 'in_refund') or country_code != 'DO' or (move_type == 'in_invoice' and l10n_latam_use_documents)</attribute>
             </xpath>
 
             <!-- Alerts: keep them near lock message if exists, else put after sheet -->
             <xpath expr="//div[@id='alerts']" position="after">
-                <div class="alert alert-warning" role="alert" style="margin-bottom:0px;"
-                     invisible="move_type == 'entry'
-                                or country_code != 'DO'
-                                or not l10n_do_company_in_contingency
-                                or state != 'draft'">
-                    Notice. This company is in a transient state of contingency for Electronic Invoice issuing. NCF issuing has been enabled.
-                </div>
-
-                <div class="alert alert-warning" role="alert" style="margin-bottom:0px;"
-                     invisible="move_type == 'entry'
-                                or country_code != 'DO'
-                                or not l10n_do_show_expiration_date_msg
-                                or state != 'draft'">
-                    Notice. Document Number field enabled because a new Fiscal Number Expiration date was set on journal
-                </div>
-            </xpath>
-
-            <!-- If tax_lock_date_message block is not present in this build, fall back -->
-            <xpath expr="//sheet" position="inside">
                 <div class="alert alert-warning" role="alert" style="margin-bottom:0px;"
                      invisible="move_type == 'entry'
                                 or country_code != 'DO'
@@ -72,6 +59,11 @@
                 </h4>
             </xpath>
 
+            <!-- El número de documento de l10n_latam (tras el tipo) duplica el nuestro en DO -->
+            <xpath expr="//field[@name='l10n_latam_document_type_id']/following-sibling::field[@name='l10n_latam_document_number'][1]" position="attributes">
+                <attribute name="invisible">country_code == 'DO' or ((not l10n_latam_use_documents or not l10n_latam_manual_document_number) and (not l10n_latam_use_documents or highest_name or state != 'draft'))</attribute>
+            </xpath>
+
             <!-- Dominican document fields: anchor after journal_div (stable) -->
             <xpath expr="//div[@name='journal_div']" position="after">
 
@@ -82,12 +74,13 @@
 
                 <!-- Document number: keep your required logic, but don't rely on original field existing in view -->
                 <field name="l10n_latam_document_number"
-                       required="(l10n_do_enable_first_sequence or l10n_latam_manual_document_number)
+                       required="((l10n_do_enable_first_sequence and not l10n_do_ecf_auto_number) or l10n_latam_manual_document_number)
                                  and (l10n_latam_use_documents and country_code == 'DO')"
                        invisible="country_code != 'DO'
                                   or not l10n_latam_use_documents
-                                  or (not l10n_do_enable_first_sequence and not l10n_latam_manual_document_number and state == 'draft')"
-                       readonly="(state != 'draft' and country_code == 'DO') or (posted_before and country_code == 'DO')"/>
+                                  or (not l10n_do_enable_first_sequence and not l10n_latam_manual_document_number and state == 'draft'
+                                      and not (l10n_do_ecf_auto_number and l10n_latam_document_number))"
+                       readonly="country_code == 'DO' and (state != 'draft' or (posted_before and not l10n_latam_manual_document_number))"/>
 
                 <!-- Origin NCF for credit notes / debit origin -->
                 <field name="l10n_do_origin_ncf"
@@ -218,6 +211,23 @@
             <field name="ref" position="after">
                 <field name="l10n_do_fiscal_number"/>
             </field>
+        </field>
+    </record>
+
+    <record id="view_account_invoice_filter" model="ir.ui.view">
+        <field name="name">view.account.invoice.filter</field>
+        <field name="model">account.move</field>
+        <field name="inherit_id" ref="account.view_account_invoice_filter"/>
+        <field name="arch" type="xml">
+            <xpath expr="(//field[@name='name'])[1]" position="attributes">
+                <attribute name="filter_domain">[
+                    '|', '|', '|', '|', '|',
+                    ('name', 'ilike', self), ('invoice_origin', 'ilike', self),
+                    ('ref', 'ilike', self), ('payment_reference', 'ilike', self),
+                    ('partner_id', 'child_of', self),
+                    ('l10n_do_fiscal_number', 'ilike', self)]
+                </attribute>
+            </xpath>
         </field>
     </record>
 

@@ -8,23 +8,11 @@
         </xpath>
     </template>
 
-    <template id="external_layout_striped_inherited" inherit_id="web.external_layout_striped">
-        <xpath expr="//div[@name='company_address']" position="attributes">
-            <attribute name="t-if">doc_model != "account.move" or (doc_model == "account.move" and o.country_code != "DO")</attribute>
-        </xpath>
-    </template>
-<!--    <template id="external_layout_boxed_inherited" inherit_id="web.external_layout_boxed">-->
-<!--        <xpath expr="//div[@name='company_address']" position="attributes">-->
-<!--            <attribute name="t-if">doc_model != "account.move" or (doc_model == "account.move" and o.country_code != "DO")</attribute>-->
-<!--        </xpath>-->
-<!--    </template>-->
-    <template id="external_layout_bold_inherited" inherit_id="web.external_layout_bold">
-        <xpath expr="//div[@name='company_address']" position="attributes">
-            <attribute name="t-if">doc_model != "account.move" or (doc_model == "account.move" and o.country_code != "DO")</attribute>
-        </xpath>
-    </template>
+    <!-- Odoo 20: los layouts bold, boxed y striped ya no existen y el layout
+         standard muestra la dirección de la compañía con web.company_address_list
+         (antes div[@name='company_address']). -->
     <template id="external_layout_standard_inherited" inherit_id="web.external_layout_standard">
-        <xpath expr="//div[@name='company_address']" position="attributes">
+        <xpath expr="//t[@t-call='web.company_address_list']" position="attributes">
             <attribute name="t-if">doc_model != "account.move" or (doc_model == "account.move" and o.country_code != "DO")</attribute>
         </xpath>
     </template>

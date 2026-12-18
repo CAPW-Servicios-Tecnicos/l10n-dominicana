@@ -2,15 +2,24 @@ import re
 from werkzeug import urls
 
 from odoo import models, fields, api, _
-from odoo.fields import Domain
 from odoo.exceptions import ValidationError, UserError, AccessError
+from odoo.tools import SQL
 from odoo.tools.sql import column_exists, create_column, drop_index, index_exists
 
+# Compras cuyo NCF emite la propia compañía (no el proveedor): no se digitan.
+L10N_DO_COMPANY_ISSUED_NCF_TYPES = (
+    "minor",
+    "e-minor",
+    "informal",
+    "e-informal",
+    "exterior",
+    "e-exterior",
+)
 
 
 class AccountMove(models.Model):
     _inherit = "account.move"
-    _rec_names_search = ["l10n_do_fiscal_number"]
+    _rec_names_search = ["name", "partner_id.name", "ref", "l10n_do_fiscal_number"]
 
     _l10n_do_sequence_field = "l10n_do_fiscal_number"
     _l10n_do_sequence_fixed_regex = r"^(?P<prefix1>.*?)(?P<seq>\d{0,8})$"
@@ -106,6 +115,14 @@ class AccountMove(models.Model):
         help="Technical field that compute if internal generated fiscal sequence "
              "is enabled to be set manually.",
     )
+    l10n_do_ecf_auto_number = fields.Boolean(
+        string="Automatic e-NCF",
+        compute="_compute_l10n_do_ecf_auto_number",
+        help="Technical field: e-CF issued by the company. Its e-NCF is never "
+             "required: it is assigned from the fiscal sequence when posting (the "
+             "first one of a type starts at 1). Only the first document of a type "
+             "(or of a new expiration date) may have it typed in.",
+    )
     l10n_do_fiscal_number = fields.Char(
         "Fiscal Number",
         index="trigram",
@@ -191,16 +208,6 @@ class AccountMove(models.Model):
 
         return res
 
-    @api.model
-    def _name_search(self, name, domain=None, operator='ilike', limit=None, order=None):
-        if name:
-            domain = Domain.AND([[
-                "|",
-                ("name", operator, name),
-                ("l10n_do_fiscal_number", operator, name),
-            ], domain or []])
-        return super()._name_search(name, domain, operator, limit, order)
-
     def _l10n_do_is_new_expiration_date(self):
         self.ensure_one()
         last_invoice = self.search(
@@ -280,6 +287,98 @@ class AccountMove(models.Model):
             )
 
         (self - l10n_do_internal_invoices).l10n_do_enable_first_sequence = False
+
+    @api.depends(
+        "country_code",
+        "l10n_latam_use_documents",
+        "is_ecf_invoice",
+        "l10n_latam_manual_document_number",
+    )
+    def _compute_l10n_do_ecf_auto_number(self):
+        """e-CF numbered by the company (sales, notes, E41/E43/E47).
+
+        The first document of a type used to require its number in
+        ``l10n_do_fiscal_number``, which is hidden on sales drafts: the first
+        E31/E32 could not be saved. Its e-NCF is now optional and comes from
+        the sequence, starting at 1.
+        """
+        for move in self:
+            move.l10n_do_ecf_auto_number = bool(
+                move.country_code == "DO"
+                and move.l10n_latam_use_documents
+                and move.is_ecf_invoice
+                and not move.l10n_latam_manual_document_number
+            )
+
+    def _l10n_do_check_ecf_typed_number(self):
+        """Checks the e-NCF typed in on an e-CF numbered by the company.
+
+        Only the first document of a type (or of a new expiration date) may
+        carry a typed number, which starts the sequence: it must belong to
+        the document type and must not be used by another document. Once the
+        type has posted documents the e-NCF always comes from the sequence.
+        Context ``l10n_do_allow_manual_ecf_number`` bypasses the check (data
+        migrations).
+        """
+        if self.env.context.get("l10n_do_allow_manual_ecf_number"):
+            return
+        for move in self:
+            number = (move.l10n_latam_document_number or "").strip().upper()
+            # Con código de seguridad el e-NCF ya lo asignó el proveedor e-CF
+            # antes de confirmar: no es un número digitado.
+            if not (
+                number
+                and move.state == "draft"
+                and not move.posted_before
+                and move.l10n_do_ecf_auto_number
+                and not move.l10n_do_ecf_security_code
+            ):
+                continue
+            doc_type = move.l10n_latam_document_type_id
+            # l10n_do_enable_first_sequence puede venir siempre False (l10n_do_ecf):
+            # solo se bloquea si de verdad existe otro documento publicado antes.
+            if not move.l10n_do_enable_first_sequence and self.search_count([
+                ("id", "!=", move.id),
+                ("company_id", "=", move.company_id.id),
+                ("move_type", "=", move.move_type),
+                ("l10n_latam_document_type_id", "=", doc_type.id),
+                ("posted_before", "=", True),
+            ], limit=1):
+                raise UserError(_(
+                    "The e-NCF «%(number)s» was typed in, but %(type)s already "
+                    "has posted documents: from now on the e-NCF is assigned "
+                    "automatically from the fiscal sequence. Clear the document "
+                    "number (and the Reference, if it carries an e-NCF) and "
+                    "post again.",
+                    number=number,
+                    type=doc_type.display_name,
+                ))
+            prefix = (doc_type.doc_code_prefix or "").upper()
+            if not re.fullmatch(r"E\d{12}", number) or not number.startswith(prefix):
+                raise UserError(_(
+                    "The e-NCF «%(number)s» is not valid for the document type "
+                    "%(type)s: it must be %(prefix)s followed by 10 digits (for "
+                    "example %(prefix)s0000000001). Leave it empty to assign the "
+                    "next number of the sequence.",
+                    number=number,
+                    type=doc_type.display_name,
+                    prefix=prefix or "E31",
+                ))
+            used = self.search([
+                ("id", "!=", move.id),
+                ("company_id", "=", move.company_id.id),
+                ("move_type", "=", move.move_type),
+                ("l10n_latam_document_type_id", "=", doc_type.id),
+                ("l10n_do_fiscal_number", "=", number),
+            ], limit=1)
+            if used:
+                raise UserError(_(
+                    "The e-NCF «%(number)s» is already used by %(move)s. Type "
+                    "another number or leave it empty to assign the next one of "
+                    "the sequence.",
+                    number=number,
+                    move=used.display_name,
+                ))
 
     def _get_l10n_do_amounts(self):
         """
@@ -428,7 +527,7 @@ class AccountMove(models.Model):
     def button_cancel(self):
         fiscal_invoice = self.filtered(
             lambda inv: inv.country_code == "DO"
-                        and self.move_type[-6:] in ("nvoice", "refund")
+                        and inv.move_type[-6:] in ("nvoice", "refund")
                         and inv.l10n_latam_use_documents
         )
         not_ecf_fiscal_invoice = fiscal_invoice.filtered(lambda i: not i.is_ecf_invoice)
@@ -469,7 +568,7 @@ class AccountMove(models.Model):
     def action_reverse(self):
         fiscal_invoice = self.filtered(
             lambda inv: inv.country_code == "DO"
-                        and self.move_type[-6:] in ("nvoice", "refund")
+                        and inv.move_type[-6:] in ("nvoice", "refund")
         )
         if fiscal_invoice and not self.env.user.has_group(
                 "l10n_do_accounting.group_l10n_do_fiscal_credit_note"
@@ -498,6 +597,150 @@ class AccountMove(models.Model):
         super(
             AccountMove, self.filtered(lambda m: m.country_code != "DO")
         )._inverse_l10n_latam_document_number()
+
+    @api.model
+    def _l10n_do_detect_document_type_from_number(self, raw_number):
+        """Detecta el tipo de comprobante dominicano a partir de un NCF/e-NCF.
+
+        Devuelve (tipo, número normalizado) o (vacío, False).
+        """
+        document_types = self.env["l10n_latam.document.type"]
+        normalized_number = re.sub(r"[^A-Z0-9]", "", (raw_number or "").upper())
+        ncf_match = re.search(
+            r"(?:"
+            r"E(?:31|32|33|34|41|43|44|45|46|47)\d{10}"
+            r"|"
+            r"B(?:01|02|03|04|11|12|13|14|15|16|17)\d{8}"
+            r")(?!\d)",
+            normalized_number,
+        )
+        if not ncf_match:
+            return document_types, False
+        detected_number = ncf_match.group(0)
+        # El l10n_do del core trae E31-E34 sin l10n_do_ncf_type que duplican los
+        # de este módulo: se excluyen.
+        document_type = document_types.search(
+            [
+                ("country_id", "=", self.env.ref("base.do").id),
+                ("doc_code_prefix", "=", detected_number[:3]),
+                ("l10n_do_ncf_type", "!=", False),
+            ],
+            limit=1,
+        )
+        return document_type, (detected_number if document_type else False)
+
+    def _l10n_do_get_detected_document_type(self, raw_number):
+        """Tipo y NCF detectados para una compra en borrador cuyo NCF emite el
+        proveedor; (vacío, False) si no aplica.
+
+        Nunca aplica a ventas: una referencia de cliente no puede convertirse en
+        el NCF de la compañía.
+        """
+        self.ensure_one()
+        no_type = (self.env["l10n_latam.document.type"], False)
+        if not (
+            self.move_type in ("in_invoice", "in_refund")
+            and self.state == "draft"
+            and self.l10n_latam_use_documents
+            and self.country_code == "DO"
+        ):
+            return no_type
+        document_type, number = self._l10n_do_detect_document_type_from_number(
+            raw_number
+        )
+        if (
+            not document_type
+            or document_type.l10n_do_ncf_type in L10N_DO_COMPANY_ISSUED_NCF_TYPES
+            # nota de crédito solo en in_refund; factura/nota de débito en in_invoice
+            or (document_type.internal_type == "credit_note")
+            != (self.move_type == "in_refund")
+        ):
+            return no_type
+        return document_type, number
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        moves = super().create(vals_list)
+        for move in moves:
+            if move.l10n_do_fiscal_number or not move.ref:
+                continue
+            document_type, number = move._l10n_do_get_detected_document_type(move.ref)
+            if document_type:
+                move.with_context(skip_l10n_do_ncf_detection=True).write({
+                    "l10n_latam_document_type_id": document_type.id,
+                    "l10n_latam_document_number": number,
+                })
+        return moves
+
+    def write(self, vals):
+        if self.env.context.get("skip_l10n_do_ncf_detection"):
+            return super().write(vals)
+        number_keys = {"l10n_latam_document_number", "l10n_do_fiscal_number"} & set(vals)
+        if number_keys:
+            raw_number = vals.get("l10n_latam_document_number") or vals.get(
+                "l10n_do_fiscal_number"
+            )
+        else:
+            raw_number = vals.get("ref")
+        if not raw_number:
+            return super().write(vals)
+
+        # super().write ejecuta el inverse del número con el tipo ACTUAL y fallaría
+        # por prefijo: el tipo detectado se añade a vals antes, no después.
+        to_fix = {}
+        detected_number = False
+        for move in self:
+            if not number_keys and move.l10n_latam_document_number:
+                continue
+            document_type, number = move._l10n_do_get_detected_document_type(
+                raw_number
+            )
+            if not document_type or (
+                number_keys and document_type == move.l10n_latam_document_type_id
+            ):
+                continue
+            detected_number = number
+            to_fix[document_type] = to_fix.get(document_type, self.browse()) | move
+        if not to_fix:
+            return super().write(vals)
+
+        res = True
+        fixed = self.browse()
+        for document_type, moves in to_fix.items():
+            fixed |= moves
+            fixed_vals = dict(
+                vals,
+                l10n_latam_document_type_id=document_type.id,
+                l10n_latam_document_number=detected_number,
+            )
+            if "l10n_do_fiscal_number" in number_keys:
+                fixed_vals["l10n_do_fiscal_number"] = detected_number
+            # El contexto evita re-detectar en las escrituras internas del inverse.
+            res &= super(AccountMove, moves.with_context(
+                skip_l10n_do_ncf_detection=True
+            )).write(fixed_vals)
+        rest = self - fixed
+        if rest:
+            res &= super(AccountMove, rest).write(vals)
+        return res
+
+    # Antes del inverse por orden alfabético: el tipo debe corregirse antes de que
+    # el inverse valide el prefijo del número con el tipo anterior.
+    @api.onchange("ref", "l10n_latam_document_number")
+    def _detect_l10n_do_document_type_onchange(self):
+        for move in self:
+            raw_number = move.l10n_latam_document_number or move.ref
+            if not raw_number:
+                continue
+            document_type, number = move._l10n_do_get_detected_document_type(
+                raw_number
+            )
+            if not document_type:
+                continue
+            if document_type != move.l10n_latam_document_type_id:
+                move.l10n_latam_document_type_id = document_type
+            if move.l10n_latam_document_number != number:
+                move.l10n_latam_document_number = number
 
     def _get_l10n_latam_documents_domain(self):
         self.ensure_one()
@@ -528,35 +771,45 @@ class AccountMove(models.Model):
         codes = self.journal_id._get_journal_codes()
         if codes:
             domain.append(("code", "in", codes))
+        # Odoo 20: l10n_do (core) trae sus propios tipos e-CF (l10n_do.ecf_31..34) sin
+        # l10n_do_ncf_type, que duplican los de este módulo; se excluyen.
+        core_types = self.env["ir.model.data"].sudo().search([
+            ("module", "=", "l10n_do"),
+            ("model", "=", "l10n_latam.document.type"),
+        ]).mapped("res_id")
+        if core_types:
+            domain.append(("id", "not in", core_types))
         return domain
 
-    # @api.constrains("move_type", "l10n_latam_document_type_id")
-    # def _check_invoice_type_document_type(self):
-    #     l10n_do_invoices = self.filtered(
-    #         lambda inv: inv.country_code == "DO"
-    #                     and inv.l10n_latam_use_documents
-    #                     and inv.l10n_latam_document_type_id
-    #                     and inv.state == "posted"
-    #     )
-    #     for rec in l10n_do_invoices:
-    #         has_vat = bool(rec.partner_id.vat and bool(rec.partner_id.vat.strip()))
-    #         l10n_latam_document_type = rec.l10n_latam_document_type_id
-    #         if not has_vat and (
-    #                 rec.amount_untaxed_signed >= 250000
-    #                 or (
-    #                         l10n_latam_document_type.is_vat_required
-    #                         and rec.commercial_partner_id.l10n_do_dgii_tax_payer_type
-    #                         != "non_payer"
-    #                 )
-    #         ):
-    #             raise ValidationError(
-    #                 _(
-    #                     "A VAT is mandatory for this type of NCF. "
-    #                     "Please set the current VAT of this client"
-    #                 )
-    #             )
-    #     super(AccountMove, self - l10n_do_invoices)._check_invoice_type_document_type()
-
+    @api.constrains("move_type", "l10n_latam_document_type_id", "state")
+    def _check_invoice_type_document_type(self):
+        # Los borradores dominicanos no se validan: la digitalización asigna el
+        # diario y el tipo en varias escrituras.
+        do_drafts = self.filtered(
+            lambda m: m.state == "draft" and m.country_code == "DO"
+        )
+        rest = self - do_drafts
+        super(AccountMove, rest)._check_invoice_type_document_type()
+        for rec in rest.filtered(
+            lambda m: m.state == "posted"
+            and m.country_code == "DO"
+            and m.l10n_latam_use_documents
+            and m.l10n_latam_document_type_id
+        ):
+            if not (rec.partner_id.vat or "").strip() and (
+                rec.amount_untaxed_signed >= 250000
+                or (
+                    rec.l10n_latam_document_type_id.is_vat_required
+                    and rec.commercial_partner_id.l10n_do_dgii_tax_payer_type
+                    != "non_payer"
+                )
+            ):
+                raise ValidationError(
+                    _(
+                        "A VAT is mandatory for this type of NCF. "
+                        "Please set the current VAT of this client"
+                    )
+                )
 
     @api.onchange("partner_id")
 
@@ -653,13 +906,9 @@ class AccountMove(models.Model):
         return self.move_type in (
             "in_invoice",
             "in_refund",
-        ) and self.l10n_latam_document_type_id.l10n_do_ncf_type not in (
-            "minor",
-            "e-minor",
-            "informal",
-            "e-informal",
-            "exterior",
-            "e-exterior",
+        ) and (
+            self.l10n_latam_document_type_id.l10n_do_ncf_type
+            not in L10N_DO_COMPANY_ISSUED_NCF_TYPES
         )
 
 
@@ -679,6 +928,7 @@ class AccountMove(models.Model):
 
 
     def _post(self, soft=True):
+        self._l10n_do_check_ecf_typed_number()
         res = super()._post(soft)
 
         l10n_do_invoices = self.filtered(
@@ -735,35 +985,44 @@ class AccountMove(models.Model):
 
 
     def _get_last_sequence_domain(self, relaxed=False):
-        where_string, param = super(AccountMove, self)._get_last_sequence_domain(
-            relaxed
+        # Odoo 20: el dominio es un objeto SQL (antes tupla where_string/params).
+        self.ensure_one()
+        if not self.env.context.get("is_l10n_do_seq", False):
+            if self.l10n_latam_use_documents and self.country_code == "DO":
+                # Equivale a quitar "sequence_prefix !~ anti_regex" del dominio base
+                return super(
+                    AccountMove, self.with_context(no_anti_regex=True)
+                )._get_last_sequence_domain(relaxed)
+            return super()._get_last_sequence_domain(relaxed)
+
+        # Secuencia fiscal (NCF): sin filtro de diario; por tipo de documento y
+        # compañía. El reinicio es "never", por lo que no aplica rango de fechas.
+        if not self.date or not self.journal_id:
+            return SQL("FALSE")
+        condition = SQL(
+            "name != '/' AND l10n_latam_document_type_id = %s AND company_id = %s"
+            " AND l10n_do_sequence_prefix != '' AND l10n_do_sequence_prefix IS NOT NULL",
+            self.l10n_latam_document_type_id.id or 0,
+            self.company_id.id or False,
         )
-
-        if self.l10n_latam_use_documents and self.country_code == "DO":
-            where_string = where_string.replace(
-                "AND sequence_prefix !~ %(anti_regex)s ", ""
-            )
-        if self.env.context.get("is_l10n_do_seq", False):
-            where_string = where_string.replace("journal_id = %(journal_id)s AND", "")
-            where_string += (
-                " AND l10n_latam_document_type_id = %(l10n_latam_document_type_id)s AND"
-                " company_id = %(company_id)s AND l10n_do_sequence_prefix != ''"
-                " AND l10n_do_sequence_prefix IS NOT NULL"
-            )
-            if (
-                    not self.l10n_latam_manual_document_number
-                    and self.move_type != "in_refund"
-            ):
-                where_string += " AND move_type = %(move_type)s"
-                param["move_type"] = self.move_type
+        if self.journal_id.refund_sequence:
+            if self.move_type in ("out_refund", "in_refund"):
+                condition = SQL("%s AND move_type IN ('out_refund', 'in_refund')", condition)
             else:
-                where_string += " AND l10n_latam_manual_document_number = 'f'"
-
-            param["company_id"] = self.company_id.id or False
-            param["l10n_latam_document_type_id"] = (
-                    self.l10n_latam_document_type_id.id or 0
-            )
-        return where_string, param
+                condition = SQL("%s AND move_type NOT IN ('out_refund', 'in_refund')", condition)
+        elif self.journal_id.payment_sequence:
+            if self.origin_payment_id or self.env.context.get("is_payment"):
+                condition = SQL("%s AND origin_payment_id IS NOT NULL", condition)
+            else:
+                condition = SQL("%s AND origin_payment_id IS NULL", condition)
+        if (
+                not self.l10n_latam_manual_document_number
+                and self.move_type != "in_refund"
+        ):
+            condition = SQL("%s AND move_type = %s", condition, self.move_type)
+        else:
+            condition = SQL("%s AND l10n_latam_manual_document_number = 'f'", condition)
+        return condition
 
 
     @api.depends(lambda self: [self._l10n_do_sequence_field])
@@ -778,7 +1037,9 @@ class AccountMove(models.Model):
             )
             matching = re.match(regex, sequence)
             record.l10n_do_sequence_prefix = sequence[:3]
-            record.l10n_do_sequence_number = int(matching.group(1) or 0)
+            record.l10n_do_sequence_number = (
+                int(matching.group(1) or 0) if matching else 0
+            )
 
 
     def _get_last_sequence(self, relaxed=False, with_prefix=None):
@@ -795,27 +1056,29 @@ class AccountMove(models.Model):
             raise ValidationError(
                 _("%s is not a stored field", self._l10n_do_sequence_field)
             )
-        where_string, param = self._get_last_sequence_domain(relaxed)
-        if self.id or self.id.origin:
-            where_string += " AND id != %(id)s "
-            param["id"] = self.id or self.id.origin
+        condition = self._get_last_sequence_domain(relaxed)
+        if self._origin.id:
+            condition = SQL("%s AND id != %s", condition, self._origin.id)
 
-        query = """
-                UPDATE {table} SET write_date = write_date WHERE id = (
-                    SELECT id FROM {table}
-                    {where_string}
+        # Odoo 20: consulta con SQL (antes cadena formateada + diccionario de params)
+        table = SQL.identifier(self._table)
+        query = SQL(
+            """
+                UPDATE %(table)s SET write_date = write_date WHERE id = (
+                    SELECT id FROM %(table)s
+                    WHERE %(condition)s
                     AND l10n_do_sequence_prefix = (
                     SELECT l10n_do_sequence_prefix
-                    FROM {table} {where_string}
+                    FROM %(table)s WHERE %(condition)s
                     ORDER BY id DESC LIMIT 1)
                     ORDER BY l10n_do_sequence_number DESC
                     LIMIT 1
                 )
-                RETURNING {field};
-            """.format(
-            table=self._table,
-            where_string=where_string,
-            field=self._l10n_do_sequence_field,
+                RETURNING %(field)s
+            """,
+            table=table,
+            condition=condition,
+            field=SQL.identifier(self._l10n_do_sequence_field),
         )
 
         self.flush_model(
@@ -825,17 +1088,23 @@ class AccountMove(models.Model):
                 "l10n_do_sequence_prefix",
             ]
         )
-        self.env.cr.execute(query, param)
+        self.env.cr.execute(query)
         return (self.env.cr.fetchone() or [None])[0]
 
 
     def _get_sequence_format_param(self, previous):
         if not self.env.context.get("is_l10n_do_seq", False):
+            if not previous and self.country_code == "DO":
+                previous = self._get_starting_sequence()
             return super(AccountMove, self)._get_sequence_format_param(previous)
 
         regex = self._l10n_do_sequence_fixed_regex
 
-        format_values = re.match(regex, previous).groupdict()
+        previous = previous or self._get_starting_sequence()
+        match = re.match(regex, previous)
+        if not match:
+            match = re.match(regex, self._get_starting_sequence())
+        format_values = match.groupdict()
         format_values["seq_length"] = len(format_values["seq"])
         format_values["seq"] = int(format_values.get("seq") or 0)
 
